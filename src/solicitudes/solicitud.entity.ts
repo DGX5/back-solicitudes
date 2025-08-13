@@ -1,32 +1,47 @@
-import { Column, Entity, PrimaryGeneratedColumn } from 'typeorm';
+import { Column, Entity, PrimaryGeneratedColumn, Index } from 'typeorm';
 
-export type Estado = 'ACEPTADA' | 'EVALUACION' | 'RECHAZADA';
+export enum Estado {
+  ACEPTADA = 'ACEPTADA',
+  EN_EVALUACION = 'EN_EVALUACION', 
+  RECHAZADA = 'RECHAZADA',
+}
 
-@Entity()
+@Entity('solicitud') 
 export class Solicitud {
   @PrimaryGeneratedColumn('uuid')
   uuid!: string;
 
-  @Column({ unique: true })
-  id!: string; // ej. #D3M4
 
-  @Column()
-  nombre!: string; // "Solicitud de Evento 1"
+  @Column({ type: 'varchar', length: 32, unique: true })
+  id!: string;
+
+  @Column({ type: 'varchar', length: 255 })
+  nombre!: string;
+
 
   @Column({ type: 'text', nullable: true })
   descripcion?: string;
 
-  @Column({ type: 'varchar' })
+
+  @Column({ type: 'text', nullable: true })
+  razon?: string;
+
+
+  @Index('idx_solicitud_estado')
+  @Column({ type: 'enum', enum: Estado, default: Estado.EN_EVALUACION })
   estado!: Estado;
 
-  @Column({ type: 'int', default: 0 })
-  aforo!: number;
+
+  @Column({ name: 'aforoLugar', type: 'int', default: 0 })
+  aforoLugar!: number;
+
 
   @Column({ type: 'int', default: 0 })
   asistentesEsperados!: number;
 
-  @Column({ type: 'varchar', nullable: true })
+  @Column({ type: 'varchar', length: 255, nullable: true })
   lugar?: string;
+
 
   @Column({ type: 'datetime', nullable: true })
   fechaInicio?: Date;
