@@ -1,13 +1,27 @@
-import { Controller, Get, Query } from '@nestjs/common';
+import { Controller, Post, Body, Get, Param, ParseIntPipe } from '@nestjs/common';
 import { SolicitudesService } from './solicitudes.service';
-import { QuerySolicitudesDto } from './dto/query-solicitudes.dto';
 
 @Controller('solicitudes')
 export class SolicitudesController {
-  constructor(private readonly service: SolicitudesService) {}
+  constructor(private readonly solicitudesService: SolicitudesService) {}
 
-  @Get()
-  async listar(@Query() query: QuerySolicitudesDto) {
-    return this.service.findAll(query);
+  @Post('registrar')
+  registrarSolicitud(@Body() body: any) {
+    return this.solicitudesService.registrarSolicitud(body);
+  }
+
+  @Get('en-evaluacion')
+  listarSolicitudesEnEvaluacion() {
+    return this.solicitudesService.listarSolicitudesEnEvaluacion();
+  }
+
+  @Post(':id/verificar-espacio')
+  verificarDisponibilidadEspacio(@Param('id', ParseIntPipe) id: number) {
+    return this.solicitudesService.verificarDisponibilidadEspacio(id);
+  }
+
+  @Post(':id/confirmar-publicacion')
+  confirmarPublicacionEvento(@Param('id', ParseIntPipe) id: number) {
+    return this.solicitudesService.confirmarPublicacionEvento(id);
   }
 }

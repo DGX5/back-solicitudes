@@ -1,55 +1,83 @@
-import { Injectable, OnModuleInit } from '@nestjs/common';
+import { Injectable, NotFoundException, BadRequestException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Like, Repository } from 'typeorm';
-import { Solicitud } from './solicitud.entity';
-import { QuerySolicitudesDto} from './dto/query-solicitudes.dto';
+import { Repository } from 'typeorm';
+import { SolicitudEvento } from '../entities/solicitud-evento.entity';
+import { Evento } from '../entities/evento.entity';
+import { Espacio } from '../entities/espacio.entity';
 
 @Injectable()
-export class SolicitudesService implements OnModuleInit {
+export class SolicitudesService {
   constructor(
-    @InjectRepository(Solicitud)
-    private readonly repo: Repository<Solicitud>,
+    @InjectRepository(SolicitudEvento) private solicitudRepo: Repository<SolicitudEvento>,
+    @InjectRepository(Evento) private eventoRepo: Repository<Evento>,
+    @InjectRepository(Espacio) private espacioRepo: Repository<Espacio>
   ) {}
 
-  // Seed mínimo al iniciar
-  async onModuleInit() {
-    const count = await this.repo.count();
-    if (count === 0) {
-      await this.repo.save([
-        { id: '#D3M4', nombre: 'Solicitud de Evento 1', estado: 'ACEPTADA', aforo: 120, asistentesEsperados: 100, lugar: 'Auditorio' },
-        { id: '#3CS4', nombre: 'Solicitud de Evento 2', estado: 'RECHAZADA', aforo: 90, asistentesEsperados: 70, lugar: 'Sala 2' },
-        { id: '#X5T4', nombre: 'Solicitud de Evento 3', estado: 'RECHAZADA', aforo: 60, asistentesEsperados: 50, lugar: 'Cancha' },
-        { id: '#D66D', nombre: 'Solicitud de Evento 4', estado: 'ACEPTADA', aforo: 150, asistentesEsperados: 140, lugar: 'Gimnasio' },
-        { id: '#31X4', nombre: 'Solicitud de Evento 5', estado: 'EVALUACION', aforo: 110, asistentesEsperados: 100, lugar: 'Gimnasio' },
-        { id: '#86HV', nombre: 'Solicitud de Evento 6', estado: 'EVALUACION', aforo: 200, asistentesEsperados: 180, lugar: 'Patio' },
-      ]);
-    }
+  // registrarSolicitud()
+  async registrarSolicitud(data: Partial<SolicitudEvento>) {
+    const s = this.solicitudRepo.create(data);
+    return this.solicitudRepo.save(s);
   }
 
-  async findAll(qp: QuerySolicitudesDto) {
-    const { status, q, page, limit, sort } = qp;
+  // listarSolicitudesEnEvaluacion()
+  async listarSolicitudesEnEvaluacion() {
+    return this.solicitudRepo.find({ where: { estado: 'EN_EVALUACION' }, relations: ['lugar'] });
+  }
 
-    // sorting
-    const [sortField, sortDirRaw] = (sort || 'fechaCreacion,DESC').split(',');
-    const order = { [sortField]: (sortDirRaw || 'DESC').toUpperCase() as 'ASC' | 'DESC' };
+  private async buscarPorId(id: number) {
+    const s = await this.solicitudRepo.findOne({ where: { id }, relations: ['lugar'] });
+    if (!s) throw new NotFoundException('Solicitud no encontrada');
+    return s;
+  }
 
-    // where
-    const where: any = {};
-    if (status) where.estado = status;
-    if (q) {
-      // búsqueda por id o nombre (LIKE)
-      where['$or'] = undefined; // no lo usa TypeORM; hacemos manual:
+  // verificarDisponibilidadEspacio()
+  async verificarDisponibilidadEspacio(solicitudId: number) {
+    const solicitud = await this.buscarPorId(solicitudId);
+    const lugar = solicitud.lugar;
+
+    if (lugar.aforo < solicitud.cantidadAsistentes) {
+      return { ok: false, razon: 'SOBRECUPO' };
     }
 
-    const qb = this.repo.createQueryBuilder('s').orderBy(`s.${sortField}`, order[sortField]);
+    const overlapping = await this.eventoRepo.createQueryBuilder('e')
+      .where('e.lugarId = :lugarId', { lugarId: lugar.id })
+      .andWhere('e.publicado = :pub', { pub: true })
+      .andWhere('e.fechaInicio <= :fechaFin AND e.fechaFin >= :fechaInicio', {
+        fechaFin: solicitud.fechaFin,
+        fechaInicio: solicitud.fechaInicio,
+      })
+      .getOne();
 
-    if (status) qb.andWhere('s.estado = :status', { status });
-    if (q) qb.andWhere('(LOWER(s.id) LIKE :q OR LOWER(s.nombre) LIKE :q)', { q: `%${q.toLowerCase()}%` });
+    if (overlapping) {
+      return { ok: false, razon: 'FECHA_OCUPADA', eventoExistenteId: overlapping.id };
+    }
 
-    qb.skip((page - 1) * limit).take(limit);
+    return { ok: true };
+  }
 
-    const [items, total] = await qb.getManyAndCount();
+  // confirmarPublicacionEvento()
+  async confirmarPublicacionEvento(solicitudId: number) {
+    const ver = await this.verificarDisponibilidadEspacio(solicitudId);
+    if (!ver.ok) throw new BadRequestException(`No se puede publicar: ${ver.razon}`);
 
-    return { items, page, limit, total };
+    const solicitud = await this.buscarPorId(solicitudId);
+
+    const evento = this.eventoRepo.create({
+      nombre: solicitud.nombreEvento,
+      descripcion: solicitud.descripcion,
+      aforo: solicitud.lugar.aforo,
+      lugarId: solicitud.lugarId,
+      fechaInicio: solicitud.fechaInicio,
+      fechaFin: solicitud.fechaFin,
+      publicado: true,
+      solicitudId: solicitud.id
+    });
+
+    const saved = await this.eventoRepo.save(evento);
+
+    solicitud.estado = 'ACEPTADA';
+    await this.solicitudRepo.save(solicitud);
+
+    return saved;
   }
 }
